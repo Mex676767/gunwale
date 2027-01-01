@@ -176,6 +176,25 @@ impl Browser {
         self.save_file(self.paths.session_file(), &session);
     }
 
+    /// The next window opens where this one is. `closes`: also when another one wrote its place since.
+    /// A private window tells it too: it says nothing about what was opened there.
+    pub(super) fn keep_place(&self, closes: bool) {
+        if self.app.is_some() {
+            return;
+        }
+        let Some(place) = crate::platform::window_place(&self.views.window) else { return };
+        if self.kept_place.replace(Some(place)) == Some(place) && !closes {
+            return;
+        }
+        let file = self.paths.window_file();
+        if !self.is_private() {
+            self.save_file(file, &place);
+        } else if let Err(e) = crate::config::save_json(&file, &place) {
+            // It has no storage to do it.
+            tracing::warn!("the place of the window was not saved: {e}");
+        }
+    }
+
     /// This window closes for good while others stay: it doesn't come back with them.
     pub(super) fn leave_windows(&self) {
         self.leave_list();

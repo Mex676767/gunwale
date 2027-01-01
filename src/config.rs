@@ -1571,6 +1571,47 @@ pub struct Session {
     pub wanted: bool,
 }
 
+/// Where the last window was, in pixels of the screen, and whether it filled it. The next one opens there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+pub struct WindowPlace {
+    #[serde(deserialize_with = "known")]
+    pub left: i32,
+    #[serde(deserialize_with = "known")]
+    pub top: i32,
+    #[serde(deserialize_with = "known")]
+    pub width: i32,
+    #[serde(deserialize_with = "known")]
+    pub height: i32,
+    #[serde(deserialize_with = "known")]
+    pub maximized: bool,
+}
+
+impl WindowPlace {
+    /// Windows draws no edge there, but counts it: a window at the side of the screen begins outside of it.
+    const EDGE: i32 = 16;
+
+    pub fn read(path: &Path) -> Option<Self> {
+        // Far more than any screen has: such a file was not written by us.
+        let is_size = |side: i32| (100..=32_000).contains(&side);
+        let place: Self = load_json_or_default(path);
+        (is_size(place.width) && is_size(place.height)).then_some(place)
+    }
+
+    /// The same place on a screen with this room (left, top, right, bottom): it may be a smaller one now.
+    pub fn within(self, [left, top, right, bottom]: [i32; 4]) -> Self {
+        let width = self.width.min(right.saturating_sub(left).saturating_add(2 * Self::EDGE));
+        let height = self.height.min(bottom.saturating_sub(top).saturating_add(Self::EDGE));
+        Self {
+            left: self.left.min(right + Self::EDGE - width).max(left - Self::EDGE),
+            top: self.top.min(bottom + Self::EDGE - height).max(top),
+            width,
+            height,
+            ..self
+        }
+    }
+}
+
 /// Resolved on-disk locations.
 #[derive(Debug, Clone)]
 pub struct Paths {
@@ -1655,6 +1696,11 @@ impl Paths {
 
     pub fn session_file(&self) -> PathBuf {
         self.config_dir.join(SESSION_FILE)
+    }
+
+    /// See [`WindowPlace`].
+    pub fn window_file(&self) -> PathBuf {
+        self.config_dir.join("window.json")
     }
 
     pub fn userscripts_file(&self) -> PathBuf {
@@ -2667,5 +2713,31 @@ mod tests {
         assert!(parsed.stats);
         assert!(!read_config(serde_json::json!({ "version": 2 })).appearance.toolbar_buttons.stats);
         assert!(!parsed.private_window);
+    }
+
+    #[test]
+    fn a_window_comes_back_where_it_was_and_always_on_the_screen() {
+        let screen = [0, 0, 1920, 1140];
+        let at = |left, top, width, height| WindowPlace { left, top, width, height, maximized: false };
+        for kept in [at(100, 80, 900, 700), at(-9, 0, 978, 1149), at(951, 0, 978, 1149)] {
+            assert_eq!(kept.within(screen), kept, "also at the side of the screen");
+        }
+        assert_eq!(at(2500, 300, 900, 700).within(screen), at(1036, 300, 900, 700), "that screen is gone");
+        assert_eq!(at(-3000, -900, 900, 700).within(screen), at(-16, 0, 900, 700));
+        assert_eq!(at(0, 0, 3800, 2100).within(screen), at(-16, 0, 1952, 1156), "a smaller screen");
+        assert_eq!(at(-1500, 50, 900, 700).within([-1920, -200, 0, 880]), at(-1500, 50, 900, 700));
+        assert!(WindowPlace { maximized: true, ..at(1, 2, 900, 700) }.within(screen).maximized);
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = Paths::under(dir.path()).window_file();
+        assert_eq!(WindowPlace::read(&file), None);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let place = WindowPlace { maximized: true, ..at(-9, 40, 900, 700) };
+        save_json(&file, &place).unwrap();
+        assert_eq!(WindowPlace::read(&file), Some(place));
+        for text in ["{}", r#"{"width":0,"height":700}"#, r#"{"width":900,"height":2000000000}"#, r#"{"width":"wide","height":700}"#] {
+            fs::write(&file, text).unwrap();
+            assert_eq!(WindowPlace::read(&file), None, "{text}");
+        }
     }
 }

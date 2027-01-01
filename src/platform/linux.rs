@@ -52,7 +52,7 @@ use super::{
     linux_questions::{self, PermissionAnswers},
 };
 use crate::adblock::NativeFilter;
-use crate::config::Paths;
+use crate::config::{Paths, WindowPlace};
 use crate::drawer;
 use crate::energy::PowerStatus;
 use crate::keys::{self, Combo, Key};
@@ -918,6 +918,17 @@ fn text_size() -> f64 {
 fn in_our_pixels((x, y): (f64, f64), text_size: f64) -> (f64, f64) {
     (x / text_size, y / text_size)
 }
+
+/// Only Windows keeps the place of a window yet.
+pub fn window_place(_window: &Window) -> Option<WindowPlace> {
+    None
+}
+
+pub fn free_place(place: WindowPlace) -> WindowPlace {
+    place
+}
+
+pub fn put_window(_window: &Window, _place: WindowPlace) {}
 
 pub fn set_size(window: &Window, size: tao::dpi::PhysicalSize<u32>) {
     window.set_inner_size(size);
